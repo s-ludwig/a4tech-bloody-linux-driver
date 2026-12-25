@@ -89,18 +89,77 @@ Mouse::~Mouse() {
         libusb_exit(context);
 }
 
-int Mouse::setBackLightLevel(uint8_t level) {
-    uint8_t data[72] = {A4TECH_MAGIC, BACKLIGHT_OPCODE,0x00,0x00,
-                        BACKLIGHT_WRITE,0x00,0x00,0x00, level, 0x00, };
+int Mouse::currentPid() {
+    if(currentDevice == nullptr)
+        return -1;
 
-    if(level < 0 || level > 3){
+    libusb_device_descriptor desc;
+    if(libusb_get_device_descriptor(libusb_get_device(currentDevice), &desc) < 0)
+        return -1;
+
+    return desc.idProduct;
+}
+
+size_t Mouse::reportSize() {
+    return currentPid() == BLOODY_A70_PID ? REPORT_SIZE_A70 : REPORT_SIZE;
+}
+
+int Mouse::setBackLightLevel(int level) {
+    if(level < 0 || level > BACKLIGHT_MAX){
         return -1;
     }
 
-    if(writeToMouse(data, sizeof(data)) < 0)
+    uint8_t data[REPORT_SIZE] = {A4TECH_MAGIC, BACKLIGHT_OPCODE,0x00,0x00,
+                        BACKLIGHT_WRITE,0x00,0x00,0x00, (uint8_t)level, 0x00, };
+
+    if(writeToMouse(data, reportSize()) < 0)
+        return -2;
+
+    if(currentPid() == BLOODY_A70_PID) {
+        uint8_t save[REPORT_SIZE] = {A4TECH_MAGIC, SAVE_OPCODE, 0x00, };
+        if(writeToMouse(save, reportSize()) < 0)
+            return -2;
+    }
+
+    return 0;
+}
+
+bool Mouse::supportsKeyResponse() {
+    return currentPid() == BLOODY_A70_PID;
+}
+
+int Mouse::setKeyResponse(int ms) {
+    if(!supportsKeyResponse() || ms < 0 || ms > KEY_RESPONSE_MAX)
+        return -1;
+
+    uint8_t data[REPORT_SIZE] = {A4TECH_MAGIC, KEY_RESPONSE_OPCODE,0x00,0x00,
+                        0x00,0x00,0x00,0x00, KEY_RESPONSE_SUBCOMMAND,
+                        KEY_RESPONSE_WRITE, (uint8_t)(ms + 1), 0x00, };
+
+    if(writeToMouse(data, reportSize()) < 0)
         return -2;
 
     return 0;
+}
+
+int Mouse::getKeyResponse() {
+    if(!supportsKeyResponse())
+        return -1;
+
+    uint8_t request[REPORT_SIZE] = {A4TECH_MAGIC, KEY_RESPONSE_OPCODE,0x00,0x00,
+                        0x00,0x00,0x00,0x00, KEY_RESPONSE_SUBCOMMAND,
+                        KEY_RESPONSE_READ, 0x00, };
+    uint8_t response[REPORT_SIZE] = {0};
+
+    if(readFromMouse(request, reportSize(), response, reportSize()) < 0)
+        return -2;
+
+    // Reject anything that is not a plausible answer to this request.
+    if(response[1] != KEY_RESPONSE_OPCODE || response[8] != KEY_RESPONSE_SUBCOMMAND
+            || response[10] < 1 || response[10] > KEY_RESPONSE_MAX + 1)
+        return -3;
+
+    return response[10] - 1;
 }
 
 int Mouse::writeToMouse(uint8_t data[], size_t size) {
@@ -121,7 +180,12 @@ int Mouse::writeToMouse(uint8_t data[], size_t size) {
             return -1;
         case LIBUSB_ERROR_INVALID_PARAM:
             cout << "LIBUSB_ERROR_INVALID_PARAM" << endl;
+            return -1;
         default:
+            if(res < 0) {
+                cout << "USB error: " << libusb_error_name(res) << endl;
+                return -1;
+            }
             return 0;
     }
 }
@@ -138,15 +202,20 @@ int Mouse::readFromMouse(uint8_t *request, size_t requestSize, uint8_t *response
         return -2;
     }
 
-
+    return 0;
 }
 
-uint8_t Mouse::getBackLightLevel() {
-    uint8_t request[72] = {A4TECH_MAGIC, BACKLIGHT_OPCODE,0x00,0x00,
+int Mouse::getBackLightLevel() {
+    uint8_t request[REPORT_SIZE] = {A4TECH_MAGIC, BACKLIGHT_OPCODE,0x00,0x00,
                         BACKLIGHT_READ,0x00,};
-    uint8_t response[72];
+    uint8_t response[REPORT_SIZE] = {0};
 
-    readFromMouse(request, sizeof(request), response, sizeof(response));
+    if(readFromMouse(request, reportSize(), response, reportSize()) < 0)
+        return -2;
+
+    if(currentPid() == BLOODY_A70_PID
+            && (response[1] != BACKLIGHT_OPCODE || response[8] > BACKLIGHT_MAX))
+        return -3;
 
     return response[8];
 }
@@ -191,6 +260,9 @@ void Mouse::listDevices() {
                 break;
             case BLOODY_A9_PID:
                 name = "Bloody A9";
+                break;
+            case BLOODY_A70_PID:
+                name = "Bloody A70";
                 break;
             case BLOODY_RT5_PID:
                 name = "Bloody RT5";

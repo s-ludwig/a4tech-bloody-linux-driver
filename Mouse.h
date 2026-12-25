@@ -23,8 +23,9 @@ static const int BLOODY_AL9_PID = 0xf633;
 static const int BLOODY_R70_PID = 0xf643;
 static const int BLOODY_A7_PID = 0x7e36;
 static const int BLOODY_A9_PID = 0x1003;
+static const int BLOODY_A70_PID = 0x7ca8;
 
-static const int COMPATIBLE_PIDS[] = {BLOODY_J95S_PID, BLOODY_RT5_PID, BLOODY_V8M_PID, BLOODY_R8_PID, BLOODY_V5_PID, BLOODY_V7_PID, BLOODY_V8_PID, BLOODY_R7_PID, BLOODY_R8_1_PID, BLOODY_R3_PID, BLOODY_AL9_PID, BLOODY_R70_PID, BLOODY_A7_PID, BLOODY_A9_PID};
+static const int COMPATIBLE_PIDS[] = {BLOODY_J95S_PID, BLOODY_RT5_PID, BLOODY_V8M_PID, BLOODY_R8_PID, BLOODY_V5_PID, BLOODY_V7_PID, BLOODY_V8_PID, BLOODY_R7_PID, BLOODY_R8_1_PID, BLOODY_R3_PID, BLOODY_AL9_PID, BLOODY_R70_PID, BLOODY_A7_PID, BLOODY_A9_PID, BLOODY_A70_PID};
 static const size_t COMPATIBLE_PIDS_SIZE = sizeof(COMPATIBLE_PIDS)/sizeof(COMPATIBLE_PIDS[0]);
 
 static const int A4TECH_MAGIC = 0x07;
@@ -32,6 +33,21 @@ static const int A4TECH_MAGIC = 0x07;
 static const int BACKLIGHT_OPCODE = 0x11;
 static const int BACKLIGHT_WRITE = 0x80;
 static const int BACKLIGHT_READ = 0x00;
+static const int BACKLIGHT_MAX = 3;
+
+// Makes the A70 store the backlight level (sent by Bloody WorkShop 8 after each change).
+static const int SAVE_OPCODE = 0x0a;
+
+// Key response (debounce time). The mouse expects the time in ms plus one.
+static const int KEY_RESPONSE_OPCODE = 0x0c;
+static const int KEY_RESPONSE_SUBCOMMAND = 0x06;
+static const int KEY_RESPONSE_WRITE = 0x80;
+static const int KEY_RESPONSE_READ = 0x00;
+static const int KEY_RESPONSE_MAX = 16;
+
+// Size of feature report 7 including the report id. The A70 uses 64 bytes, the older mice 72.
+static const size_t REPORT_SIZE = 72;
+static const size_t REPORT_SIZE_A70 = 64;
 
 
 class Mouse {
@@ -40,8 +56,13 @@ public:
     void init();
     void listDevices();
     bool selectDevice(int address);
-    int setBackLightLevel(uint8_t level);
-    uint8_t getBackLightLevel();
+    int setBackLightLevel(int level);
+    // Returns the level or a negative value if it could not be read.
+    int getBackLightLevel();
+    bool supportsKeyResponse();
+    int setKeyResponse(int ms);
+    // Returns the time in ms or a negative value if it could not be read.
+    int getKeyResponse();
 private:
     std::map<int, libusb_device_handle*> devices;
     libusb_device_handle* currentDevice = nullptr;
@@ -52,6 +73,9 @@ private:
                        uint8_t* response, size_t responseSize);
 
     void discoverDevices();
+
+    int currentPid();
+    size_t reportSize();
 
     bool isCompatibleDevice(libusb_device_descriptor &desc);
 };
